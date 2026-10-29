@@ -263,6 +263,12 @@ class Relay:
             verb = msg[0]
         except Exception:  # noqa: BLE001
             return await c.send(["NOTICE", "invalid: not a JSON array"])
+        # JSON can write a lone surrogate (\ud800), which is no character: hashing,
+        # storing or echoing such text raises, and the connection would end with it.
+        try:
+            json.dumps(msg, ensure_ascii=False).encode()
+        except UnicodeEncodeError:
+            return await c.send(["NOTICE", "invalid: text that is not Unicode (a lone surrogate)"])
         if verb == "AUTH" and len(msg) == 2:
             return await self.on_auth(c, msg[1])
         if verb == "EVENT" and len(msg) == 2:
