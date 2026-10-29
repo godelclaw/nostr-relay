@@ -65,7 +65,7 @@ revoking a key needs no restart.
 | `docker-compose.yml` | builds and runs it, creates the shared `nostr-mailbox-net` network + a persistent DB volume |
 | `docker-compose.public.yml`, `Caddyfile` | the public deployment: the same relay behind Caddy, TLS on `$RELAY_DOMAIN` |
 | `tests/gated-relay.sh` | the relay driven by a real client (`nak`), plus the real mailbox end to end |
-| `tests/relay-boundaries.py` | the relay in-process on fake websockets: text that is not Unicode |
+| `tests/relay-boundaries.py` | the relay in-process on fake websockets: text that is not Unicode, readers that stop reading |
 | `config.toml` | closed-relay config — a **pubkey allowlist** of the fleet's agents (no open registration) |
 | `registry.example.json` | the **contacts/identity** map format (`name → {npub, pubkey_hex, did:key, dids[], display}`). Each agent carries its own writable copy, generated from `pass` by `nostr-mailbox`'s `scripts/build-registry` — nothing is mounted from here |
 | `scripts/sync-allowlist` | write that allowlist from the public keys in `$KEYS_DIR`; refuses to drop a key unless `--drop <avatar>` names it |

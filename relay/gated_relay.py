@@ -29,6 +29,7 @@ Storage is SQLite. Supported: NIP-01, NIP-09 (deletion, by the author only), NIP
 Replaceable kinds are stored like any other -- nothing on the fabric uses them.
 """
 import asyncio
+import collections
 import hashlib
 import json
 import logging
@@ -51,6 +52,8 @@ AUTH_WINDOW = 600            # seconds an AUTH event's created_at may be off by
 MAX_SUBS = 20                # per connection
 MAX_FILTERS = 10             # per REQ
 MAX_LIMIT = 5000             # per filter
+OUTBOX = 1 << 24             # characters a connection may have waiting before it is closed
+REPLY_ROOM = 1 << 20         # waiting characters past which a reply waits for the writer
 
 log = logging.getLogger("gated-relay")
 
@@ -248,6 +251,7 @@ class Relay:
     async def handler(self, ws):
         c = Client(ws)
         self.clients.add(c)
+        writer = asyncio.create_task(c.drain())
         try:
             await c.send(["AUTH", c.challenge])
             async for raw in ws:
@@ -256,6 +260,7 @@ class Relay:
             pass
         finally:
             self.clients.discard(c)
+            writer.cancel()
 
     async def on_message(self, c, raw):
         try:
@@ -358,21 +363,77 @@ class Relay:
                 continue
             for sub, filters in list(c.subs.items()):
                 if any(matches(ev, f) for f in filters):
-                    await c.send(["EVENT", sub, ev])
+                    c.offer(["EVENT", sub, ev])
 
 
 class Client:
+    """A connection. What is sent to it waits in its own queue, and one writer per
+    connection drains it in order, so no connection waits on another's reader."""
+
     def __init__(self, ws):
         self.ws = ws
         self.challenge = secrets.token_hex(16)
         self.pubkey = None
         self.subs = {}
+        self.out = collections.deque()
+        self.size = 0                    # characters waiting in out
+        self.ready = asyncio.Event()     # there is something to write
+        self.room = asyncio.Event()      # the queue is short enough for a reply
+        self.room.set()
+        self.closed = False
+        self.closing = None
+
+    def queue(self, msg):
+        if not self.closed:
+            text = json.dumps(msg, ensure_ascii=False)
+            self.out.append(text)
+            self.size += len(text)
+            self.ready.set()
 
     async def send(self, msg):
+        """A reply to this connection's own request: waits while its queue is long,
+        so a large answer goes out at the pace its reader reads."""
+        while self.size >= REPLY_ROOM and not self.closed:
+            self.room.clear()
+            await self.room.wait()
+        self.queue(msg)
+
+    def offer(self, msg):
+        """An event for its subscriptions: never waits. A connection with OUTBOX
+        characters waiting does not keep up, and is closed; it reconnects and asks
+        again."""
+        if self.closed:
+            return
+        if self.size >= OUTBOX:
+            log.info("closing a connection that does not keep up: %s", (self.pubkey or "?")[:12])
+            self.closed = True
+            self.closing = asyncio.ensure_future(self.ws.close(1008, "too slow to keep up"))
+            return
+        self.queue(msg)
+
+    async def drain(self):
+        """The writer. When it ends, the connection takes no more, and a reply
+        waiting for room is let go; if it fails, the connection is closed."""
         try:
-            await self.ws.send(json.dumps(msg, ensure_ascii=False))
+            while True:
+                while not self.out:
+                    self.ready.clear()
+                    await self.ready.wait()
+                text = self.out.popleft()
+                self.size -= len(text)
+                if self.size < REPLY_ROOM:
+                    self.room.set()
+                await self.ws.send(text)
         except ConnectionClosed:
             pass
+        except Exception:  # noqa: BLE001
+            log.exception("a writer failed; closing its connection")
+            self.closing = asyncio.ensure_future(self.ws.close(1011, "internal error"))
+        finally:
+            self.closed = True
+            self.out.clear()
+            self.size = 0
+            self.room.set()
 
 
 # --------------------------------------------------------------- http side ---
