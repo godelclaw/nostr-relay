@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+ready=${RELAY_RUN_DIR:-/run/nostr-relay}/ready.json
+address=$(jq -er '.address' "$ready")
+port=$(jq -er '.port' "$ready")
+case "$address" in
+    0.0.0.0) address=127.0.0.1 ;;
+    ::) address='[::1]' ;;
+    *:*) address="[$address]" ;;
+esac
+exec curl --fail --silent --show-error --max-time 2 --noproxy '*' "http://$address:$port/health"

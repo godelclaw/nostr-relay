@@ -101,7 +101,7 @@ main() {
         else say "  $c: $line"; fi
     done
     local h
-    if h=$(docker exec "$RELAY" python -I -c 'import urllib.request,sys; sys.stdout.write(urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=5).read().decode())' 2>&1); then
+    if h=$(docker exec "$RELAY" /usr/src/app/health 2>&1); then
         say "  /health (inside $RELAY): ${h%$'\n'}"
     else fail "/health: $h"; fi
 
@@ -136,17 +136,19 @@ main() {
 
     head_ "events (relay database $DB)"
     local rows
-    if rows=$(docker exec -e DB="$DB" "$RELAY" python -I -c '
-import os, sqlite3, time
-db = sqlite3.connect("file:%s?mode=ro" % os.environ["DB"], uri=True)
-size = db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
-wal = os.environ["DB"] + "-wal"
-if os.path.exists(wal): size += os.path.getsize(wal)
-total = db.execute("SELECT count(*) FROM events").fetchone()[0]
-print("total", total, size)
-for pk, n, last in db.execute("SELECT pubkey, count(*), max(created_at) FROM events GROUP BY pubkey ORDER BY 2 DESC"):
-    print(pk, n, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(last)))
-' 2>&1); then
+    if rows=$(docker exec "$RELAY" sh -eu -c '
+db=$1
+case "$db" in /*) ;; *) db="./$db" ;; esac
+wal=$(stat -c %s -- "$db-wal" 2>/dev/null) || wal=0
+sqlite3 -readonly -batch -separator " " -cmd ".timeout 5000" "$db" "
+    BEGIN;
+    SELECT '\''total'\'', count(*),
+           (SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()) + $wal
+    FROM events;
+    SELECT pubkey, count(*), strftime('\''%Y-%m-%dT%H:%M:%SZ'\'', max(created_at), '\''unixepoch'\'')
+    FROM events GROUP BY pubkey ORDER BY 2 DESC, pubkey;
+    COMMIT;"
+' sh "$DB" 2>&1); then
         printf '%s\n' "$rows" | while read -r pk n last; do
             if [ "$pk" = total ]; then say "  $n event(s), $((last / 1024)) KiB on disk (main file plus WAL)"
             else say "  ${pk:0:12}  $(name_of "$names" "$pk")  $n event(s), last $last"; fi

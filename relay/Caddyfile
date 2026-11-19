@@ -1,0 +1,38 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+	storage file_system {$RELAY_RUN_DIR}/caddy
+}
+
+http://:{$RELAY_PORT} {
+	bind {$RELAY_ADDRESS}
+
+	@health path /health
+	handle @health {
+		header Content-Type "text/plain; charset=utf-8"
+		root * {$RELAY_RUN_DIR}
+		file_server
+	}
+
+	@discovery header Accept *application/nostr+json*
+	handle @discovery {
+		header {
+			Content-Type application/nostr+json
+			Access-Control-Allow-Origin "*"
+		}
+		root * {$RELAY_RUN_DIR}
+		rewrite * /info.json
+		file_server
+	}
+
+	@upgrade header Upgrade websocket
+	handle @upgrade {
+		reverse_proxy 127.0.0.1:{$RELAY_WS_PORT}
+	}
+
+	handle {
+		header Upgrade websocket
+		respond "WebSocket upgrade required" 426
+	}
+}

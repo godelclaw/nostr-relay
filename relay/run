@@ -1,0 +1,47 @@
+#!/bin/bash
+set -euo pipefail
+
+dir=$(cd "$(dirname "$0")" && pwd)
+export RELAY_CONFIG="${RELAY_CONFIG:-/usr/src/app/config.toml}"
+export RELAY_DB="${RELAY_DB:-/usr/src/app/db/gated-relay.sqlite3}"
+export RELAY_RUN_DIR="${RELAY_RUN_DIR:-/run/nostr-relay}"
+descriptors=$(ulimit -n)
+if [ "$descriptors" = unlimited ]; then descriptors=4294967295; fi
+export RELAY_MAX_CONNECTIONS="${RELAY_MAX_CONNECTIONS:-$descriptors}"
+mkdir -p -- "$RELAY_RUN_DIR" "$(dirname "$RELAY_DB")"
+rm -f -- "$RELAY_RUN_DIR/ready.json"
+
+relay_pid=
+http_pid=
+stop() {
+    local pid
+    for pid in "$http_pid" "$relay_pid"; do
+        if [ -n "$pid" ]; then kill -TERM "$pid" 2>/dev/null || true; fi
+    done
+    for pid in "$http_pid" "$relay_pid"; do
+        if [ -n "$pid" ]; then wait "$pid" 2>/dev/null || true; fi
+    done
+    rm -f -- "$RELAY_RUN_DIR/ready.json"
+}
+trap stop EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+
+"${CETTA_BIN:-cetta}" --lang petta --quiet "$dir/gated_relay.metta" &
+relay_pid=$!
+while [ ! -f "$RELAY_RUN_DIR/ready.json" ]; do
+    if ! kill -0 "$relay_pid" 2>/dev/null; then wait "$relay_pid"; exit 1; fi
+    sleep 0.02
+done
+
+ready="$RELAY_RUN_DIR/ready.json"
+RELAY_ADDRESS=$(jq -er '.address | select(test("^[a-zA-Z0-9:._%\\-]+$"))' "$ready")
+RELAY_PORT=$(jq -er '.port | select(. >= 1 and . <= 65535)' "$ready")
+RELAY_WS_PORT=$(jq -er '.backend | select(. >= 1 and . <= 65535)' "$ready")
+export RELAY_ADDRESS RELAY_PORT RELAY_WS_PORT
+XDG_DATA_HOME="$RELAY_RUN_DIR" XDG_CONFIG_HOME="$RELAY_RUN_DIR" \
+    "${CADDY_BIN:-caddy}" run --config "$dir/Caddyfile" --adapter caddyfile &
+http_pid=$!
+
+wait -n "$relay_pid" "$http_pid"
+exit 1

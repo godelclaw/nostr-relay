@@ -1,0 +1,80 @@
+--- a/src/library_io.c
++++ b/src/library_io.c
+@@ -1703,19 +1703,34 @@
+         return NULL;
+     }
+     const char *text = NULL, *reason = NULL;
++    Atom *frames = NULL;
++    bool sending = atom_is_symbol(x[0], "ws:send");
+     if (atom_is_symbol(x[0], "ws:receive") && n != 2) {
+         snprintf(error, error_size, "expected (ws:receive connection)");
+         return NULL;
+     }
+-    if (atom_is_symbol(x[0], "ws:send") && (n != 3 || !(text = io_text_arg(x[2])))) {
+-        snprintf(error, error_size, "expected (ws:send connection text)");
+-        return NULL;
++    if (sending) {
++        if (n == 3) text = io_text_arg(x[2]);
++        if (!text) {
++            if (n != 3 || x[2]->kind != ATOM_EXPR || !x[2]->expr.len) {
++                snprintf(error, error_size, "expected (ws:send connection text) or a nonempty list of frames");
++                return NULL;
++            }
++            frames = x[2];
++            for (uint32_t i = 0; i < frames->expr.len; ++i) {
++                if (!io_text_arg(frames->expr.elems[i])) {
++                    snprintf(error, error_size, "expected text in every WebSocket frame");
++                    return NULL;
++                }
++            }
++        }
+     }
+     if (atom_is_symbol(x[0], "ws:close") &&
+         (n != 4 || !io_nonnegative_int_arg(x[2], &second) || !(reason = io_text_arg(x[3])) ||
+          strlen(reason) > 123u ||
+-         !(second == 1000 || second == 1001 || (second >= 3000 && second <= 4999)))) {
+-        snprintf(error, error_size, "expected (ws:close connection code reason): code 1000, 1001 or 3000 to 4999, "
++         !(second == 1000 || second == 1001 || second == 1008 || second == 1011 ||
++           (second >= 3000 && second <= 4999)))) {
++        snprintf(error, error_size, "expected (ws:close connection code reason): code 1000, 1001, 1008, 1011 or 3000 to 4999, "
+                  "reason at most 123 bytes");
+         return NULL;
+     }
+@@ -1736,9 +1751,14 @@
+     request->ws_id = entry->id;
+     if (atom_is_symbol(x[0], "ws:receive")) {
+         request->ws_operation = WS_RECEIVE;
+-    } else if (atom_is_symbol(x[0], "ws:send")) {
++    } else if (sending) {
+         request->ws_operation = WS_SEND;
+-        request->ws_position = cetta_ws_send(entry->connection, text, strlen(text));
++        if (text) request->ws_position = cetta_ws_send(entry->connection, text, strlen(text));
++        else for (uint32_t i = 0; i < frames->expr.len; ++i) {
++            const char *frame = io_text_arg(frames->expr.elems[i]);
++            request->ws_position = cetta_ws_send(entry->connection, frame, strlen(frame));
++            if (!request->ws_position) break;
++        }
+     } else {
+         request->ws_operation = WS_CLOSE;
+         cetta_ws_close(entry->connection, (int)second, reason);
+--- a/src/ws.c
++++ b/src/ws.c
+@@ -19,6 +19,7 @@
+ #include <fcntl.h>
+ #include <limits.h>
+ #include <netdb.h>
++#include <netinet/tcp.h>
+ #include <poll.h>
+ #include <pthread.h>
+ #include <strings.h>
+@@ -1545,6 +1546,10 @@
+             }
+             continue; /* this client's own failure, as Linux reports it */
+         }
++        /* Keep small consecutive WebSocket frames from waiting for a
++         * delayed acknowledgement on an accepted TCP connection. */
++        const int nodelay = 1;
++        (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+         CettaWsConnection *c = connection_new(l->max_message_bytes, l->wakeup_fd);
+         if (c) {
+             c->fd = fd;

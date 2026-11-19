@@ -61,11 +61,12 @@ revoking a key needs no restart.
 | file | what |
 |---|---|
 | `.github/workflows/tag-merged-pr.yml` | tags a pull request merged on GitHub `pr-<number>`; unused since the source moved here (section [Deploy](#deploy)); not in upstream |
-| `relay/` | gated-relay: `gated_relay.py`, its pinned `requirements.txt`, the `Dockerfile` |
+| `relay/` | CeTTa relay, engine pin, and Dockerfile. The Python relay and its dependencies serve as the comparison reference. |
 | `docker-compose.yml` | builds and runs it, creates the shared `nostr-mailbox-net` network + a persistent DB volume |
 | `docker-compose.public.yml`, `Caddyfile` | the public deployment: the same relay behind Caddy, TLS on `$RELAY_DOMAIN` |
 | `tests/gated-relay.sh` | the relay driven by a real client (`nak`), plus the real mailbox end to end |
 | `tests/relay-boundaries.py` | the relay in-process on fake websockets: text that is not Unicode, readers that stop reading |
+| `tests/relay-parity.sh` | signed WebSocket traffic and HTTP checks against both servers on copies of one SQLite database |
 | `config.toml` | closed-relay config — a **pubkey allowlist** of the fleet's agents (no open registration) |
 | `registry.example.json` | the **contacts/identity** map format (`name → {npub, pubkey_hex, did:key, dids[], display}`). Each agent carries its own writable copy, generated from `pass` by `nostr-mailbox`'s `scripts/build-registry` — nothing is mounted from here |
 | `scripts/sync-allowlist` | write that allowlist from the public keys in `$KEYS_DIR`; refuses to drop a key unless `--drop <avatar>` names it |
@@ -89,6 +90,27 @@ On a host without the workflow (a local fleet, or a test):
 ```sh
 docker compose up -d --build
 ```
+
+The relay runs in CeTTa. Caddy serves the relay's health and discovery responses
+on the same address and proxies WebSocket upgrades to its private listener.
+The public Compose overlay provides TLS at the existing fleet boundary.
+
+The image uses the existing volume and `gated-relay.sqlite3` event and tag
+tables. SQLite WAL recovery applies across restarts. Keep the database and its
+WAL together when switching versions. Use SQLite's backup command to take a
+consistent copy while the relay is running. The previous image can reopen the
+same volume after stopping the new server.
+
+### Compare the two relay implementations
+
+Run `tests/relay-parity.sh` with `CETTA_BIN` and `CETTA_STDLIB` from the
+relay image's engine build and Caddy 2.8.4 on the path. Set
+`RELAY_ORACLE_PYTHON` to a Python with `relay/requirements.txt` installed.
+The client creates its own keys and databases. It checks visibility and result
+order, duplicate publication, deletion, configuration changes, stalled
+readers, and restart and rollback against the rows written by CeTTa.
+The `--benchmark` option reports wire latency at increasing history sizes,
+acknowledged publish throughput, and idle CPU ticks.
 
 ### With your own allowlist
 
