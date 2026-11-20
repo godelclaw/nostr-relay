@@ -96,7 +96,9 @@ on the same address and proxies WebSocket upgrades to its private listener.
 The public Compose overlay provides TLS at the existing fleet boundary.
 
 The image uses the existing volume and `gated-relay.sqlite3` event and tag
-tables. SQLite WAL recovery applies across restarts. Keep the database and its
+tables. CeTTa holds one writer connection open for the relay's lifetime.
+Each durable publish commits its own transaction. SQLite WAL recovery
+applies across restarts. Keep the database and its
 WAL together when switching versions. Use SQLite's backup command to take a
 consistent copy while the relay is running. The previous image can reopen the
 same volume after stopping the new server.
