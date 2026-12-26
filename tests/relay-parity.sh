@@ -164,7 +164,7 @@ sqlite3 -readonly "$trial/source.db" ".backup '$trial/python.db'"
 sqlite3 -readonly "$trial/source.db" ".backup '$trial/native.db'"
 for variant in python native; do
     start "$variant" "$trial/$variant.db"
-    exercise compare ParityComplete 21
+    exercise compare ParityComplete 23
     exercise reload ReloadComplete 4
     stop
     dump "$trial/$variant.db" > "$trial/$variant.rows"

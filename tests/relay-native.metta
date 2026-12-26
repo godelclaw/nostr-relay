@@ -75,7 +75,10 @@
 
 (= (check:read-ids $conn $sub)
    (case (check:read $conn)
-     ((("EOSE" $sub) ())
+     ((("EOSE" $sub) (if (str:starts-with $sub "gc-page1-")
+                          (check:fail "missing cursor acknowledgement" $sub "until_id") ()))
+      (("EOSE" $sub "until_id") (if (str:starts-with $sub "gc-page1-") ()
+                          (check:fail "unexpected cursor acknowledgement" $sub "plain EOSE")))
       (("EVENT" $sub $event) (cons-atom (check:id $event) (check:read-ids $conn $sub)))
       ($other (check:fail "query response" $other "EVENT or EOSE")))))
 (= (check:query $conn $sub $filters)
@@ -107,6 +110,13 @@
           ($ties (if (< (str:compare $id1 $id2) 0) ($id1 $id2) ($id2 $id1)))
           ($limited (check:assert "visibility before limit, equal timestamps ordered by id"
                        (check:query $b "history" ((check:topic 2))) $ties))
+          ($continued (check:assert "equal second continues after the first id"
+            (check:query $b "gc-page1-a" ((JsonObject ((JsonPair "until" 1700000100)
+                          (JsonPair "until_id" (car-atom $ties)) (JsonPair "limit" 1))))) (cdr-atom $ties)))
+          ($past (check:assert "cursor also reaches the previous second"
+            (check:query $b "gc-page1-b" ((JsonObject ((JsonPair "until" 1700000100)
+                          (JsonPair "until_id" (car-atom (cdr-atom $ties))) (JsonPair "limit" 1)))))
+            ((check:id (check:fixture Older)))))
           ($multi (check:assert "multiple filters deduplicate in filter order"
                      (check:query $b "history" ((check:id-filter $id2) (check:topic 2))) ($id2 $id1)))
           ($hidden (check:assert "private event invisible by exact id"

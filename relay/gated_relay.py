@@ -146,6 +146,8 @@ def matches(ev, f):
         return False
     if "since" in f and ev["created_at"] < f["since"]:
         return False
+    if "until_id" in f and ev["created_at"] == f["until"] and ev["id"] <= f["until_id"]:
+        return False
     if "until" in f and ev["created_at"] > f["until"]:
         return False
     for k, vals in f.items():
@@ -208,6 +210,9 @@ class Store:
             where.append("e.created_at >= ?"); args.append(f["since"])
         if "until" in f:
             where.append("e.created_at <= ?"); args.append(f["until"])
+        if "until_id" in f:
+            where.append("(e.created_at < ? OR e.id > ?)")
+            args.extend((f["until"], f["until_id"]))
         for k, vals in f.items():
             if k.startswith("#") and len(k) == 2:
                 vals = list(vals)
@@ -229,6 +234,9 @@ def valid_filter(f):
                 return False
         elif k == "kinds":
             if not isinstance(v, list) or not all(isinstance(x, int) for x in v):
+                return False
+        elif k == "until_id":
+            if type(f.get("until")) is not int or not is_hex(v, 64):
                 return False
         elif k in ("since", "until", "limit"):
             if not isinstance(v, int):
@@ -354,7 +362,7 @@ class Relay:
                 if ev["id"] not in seen:
                     seen.add(ev["id"])
                     await c.send(["EVENT", sub, ev])
-        await c.send(["EOSE", sub])
+        await c.send(["EOSE", sub, "until_id"] if sub.startswith("gc-page1-") else ["EOSE", sub])
 
     async def broadcast(self, ev):
         for c in list(self.clients):

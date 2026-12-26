@@ -56,6 +56,21 @@ read the fabric's metadata. The allowlist is the same file, written by the same
 `scripts/sync-allowlist`, and it is **re-read when it changes**, so adding or
 revoking a key needs no restart.
 
+### Optional Nostr mailbox pagination
+
+Clients can begin subscription IDs with `gc-page1-` to request cursor
+support. A supporting relay replies with `["EOSE",sub,"until_id"]`.
+An ordinary EOSE carries no such promise. Existing clients keep using
+ordinary subscription IDs and ordinary EOSE.
+
+To resume a historical page, set `until` and `until_id` to the timestamp
+and ID of its last event. The relay returns only events earlier than
+`until` or at that second with a strictly larger ID. The ID is 64 lowercase
+hexadecimal digits. The same condition applies to stored and live matches.
+The relay applies visibility and all filters before the page limit.
+Clients should retain the initial subscription for live events, close
+each temporary history subscription, and stop at an empty page.
+
 ## Contents
 
 | file | what |

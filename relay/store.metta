@@ -95,7 +95,14 @@
 
 (= (relay:compile-filter $raw)
    (case $raw
-     (((JsonObject $fields) (relay:filter-parts $fields () 5000))
+     (((JsonObject $fields)
+       (case (nostr:field $raw "until_id")
+         ((nostr:missing (relay:filter-parts $fields () 5000))
+          ($id (let $t (nostr:field $raw "until")
+            (if (and (nostr:is-integer $t) (nostr:is-hex $id 64))
+              (relay:filter-parts (filter-atom $fields $f
+                 (case $f (((JsonPair "until_id" $v) false) ($other true)))) ((After $t $id)) 5000)
+              BadFilter))))))
       ($other BadFilter))))
 (= (relay:filter-parts $fields $parts $limit)
    (if (== $fields ()) (RelayFilter $parts $limit)
@@ -115,6 +122,10 @@
 (= (relay:matches-part $event (ByKind $kinds)) (nostr:member (nostr:field $event "kind") $kinds))
 (= (relay:matches-part $event (Since $time)) (>= (nostr:field $event "created_at") $time))
 (= (relay:matches-part $event (Until $time)) (<= (nostr:field $event "created_at") $time))
+; Until supplies the inclusive time bound. At that second resume past the ID.
+(= (relay:matches-part $event (After $time $id))
+   (or (< (nostr:field $event "created_at") $time)
+       (> (str:compare (nostr:field $event "id") $id) 0)))
 (= (relay:matches-part $event (ByTag $tag $values))
    (relay:intersects (nostr:tag-values $event $tag) $values))
 
@@ -127,6 +138,8 @@
 (= (relay:predicate (ByKind $kinds)) (relay:in-list "e.kind" $kinds))
 (= (relay:predicate (Since $time)) (RelayPredicate "e.created_at >= ?" ($time)))
 (= (relay:predicate (Until $time)) (RelayPredicate "e.created_at <= ?" ($time)))
+(= (relay:predicate (After $time $id))
+   (RelayPredicate "(e.created_at < ? OR e.id > ?)" ($time $id)))
 (= (relay:predicate (ByTag $tag $values))
    (RelayPredicate
      (str:join "" ("EXISTS (SELECT 1 FROM tags INDEXED BY tags_id WHERE id=e.id AND k=? AND v IN ("
